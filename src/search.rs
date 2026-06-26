@@ -1,5 +1,6 @@
 use crate::ignore_filter::{is_probably_binary_file, should_ignore_path};
 use crate::matcher::ThreadMatcher;
+use crate::moonshot_common::trim_newline;
 use crate::scheduler::pop_task;
 use crate::stats::{
     CHUNK_TARGET_SIZE, MAPPED_BYTES, PENDING_DIR_TASKS, PENDING_FILE_TASKS, SMALL_FILE_THRESHOLD,
@@ -439,15 +440,5 @@ pub fn handle_chunk_search(
                 line: line.to_vec(),
             });
         }
-    }
-}
-
-pub fn trim_newline(line: &[u8]) -> &[u8] {
-    if line.ends_with(b"\r\n") {
-        &line[..line.len().saturating_sub(2)]
-    } else if line.ends_with(b"\n") || line.ends_with(b"\r") {
-        &line[..line.len().saturating_sub(1)]
-    } else {
-        line
     }
 }

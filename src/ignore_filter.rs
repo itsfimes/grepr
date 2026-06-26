@@ -1,5 +1,5 @@
-use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use ignore::Match as IgnoreMatch;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use memchr::memchr;
 use std::fs::File;
 use std::io::{self, BufReader, Read};

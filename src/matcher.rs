@@ -1,3 +1,4 @@
+use crate::moonshot_common::looks_like_regex;
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder};
 use regex::bytes::Regex;
 use std::io;
@@ -34,25 +35,4 @@ impl ThreadMatcher {
             Self::Regex(re) => re.find(bytes).map(|m| (m.start(), m.end())),
         }
     }
-}
-
-pub fn looks_like_regex(pattern: &str) -> bool {
-    pattern.bytes().any(|b| {
-        matches!(
-            b,
-            b'.' | b'^'
-                | b'$'
-                | b'*'
-                | b'+'
-                | b'?'
-                | b'('
-                | b')'
-                | b'['
-                | b']'
-                | b'{'
-                | b'}'
-                | b'|'
-                | b'\\'
-        )
-    })
 }

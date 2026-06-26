@@ -1,6 +1,7 @@
 mod discovery;
 mod ignore_filter;
 mod matcher;
+mod moonshot_common;
 mod output;
 mod runtime;
 mod scheduler;
@@ -22,7 +23,7 @@ use crate::ignore_filter::{build_gitignore_matchers, should_ignore_path};
 use crate::matcher::ThreadMatcher;
 use crate::output::collector_loop;
 use crate::runtime::spawn_worker_thread;
-use crate::search::{search_loop, BudgetSync, MappingRegistry, SearchContext};
+use crate::search::{BudgetSync, MappingRegistry, SearchContext, search_loop};
 use crate::stats::{
     DISCOVERY_THREADS, MAPPED_BYTES, MAX_OPEN_DIRS, PENDING_DIR_TASKS, PENDING_FILE_TASKS,
     TASKS_PROCESSED,
