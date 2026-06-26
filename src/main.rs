@@ -2,6 +2,7 @@ mod discovery;
 mod ignore_filter;
 mod matcher;
 mod moonshot_common;
+mod moonshot_matcher;
 mod output;
 mod runtime;
 mod scheduler;
