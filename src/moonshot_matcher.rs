@@ -76,25 +76,6 @@ pub struct RegexFinder {
     pub prefilter_pattern: Option<Vec<u8>>,
 }
 
-impl RegexFinder {
-    /// Build a `RegexFinder` from a regex pattern string, attempting
-    /// to extract a required literal prefilter via `regex_syntax`.
-    pub fn new(pattern: &str) -> Result<Self, regex::Error> {
-        let regex = Regex::new(pattern)?;
-        let prefilter_str = extract_prefilter(pattern);
-        let prefilter_bytes: Option<Vec<u8>> = prefilter_str.map(|s| s.into_bytes());
-        let prefilter = prefilter_bytes
-            .as_deref()
-            .filter(|s| s.len() >= MIN_PREFILTER_LEN)
-            .map(|s| memmem::Finder::new(s).into_owned());
-        Ok(Self {
-            regex,
-            prefilter,
-            prefilter_pattern: prefilter_bytes,
-        })
-    }
-}
-
 // ---------------------------------------------------------------------------
 // MoonshotMatcher
 // ---------------------------------------------------------------------------

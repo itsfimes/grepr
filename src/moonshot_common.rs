@@ -1,22 +1,3 @@
-use std::collections::HashMap;
-use std::io::{self, Write};
-use std::path::PathBuf;
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-/// A match result produced by scanning a file.
-#[derive(Debug, Clone)]
-pub struct Match {
-    pub path: PathBuf,
-    pub line_number: u64,
-    pub column: usize,
-    pub match_start: usize,
-    pub match_end: usize,
-    pub line: Vec<u8>,
-}
-
 // ---------------------------------------------------------------------------
 // Line helpers
 // ---------------------------------------------------------------------------
@@ -444,57 +425,6 @@ impl RareByteFilter {
         // least one of {ngram2, rare_byte} set.
         true
     }
-}
-
-// ---------------------------------------------------------------------------
-// Output writing
-// ---------------------------------------------------------------------------
-
-/// Write a single match to `out`.
-///
-/// *Count mode* (`count_only = true`): no-op per match.  Call
-/// [`write_counts`] separately to emit the aggregated `path:count` lines.
-///
-/// *Normal mode*: prints `path:line:col: …prefix…MATCHED…suffix…`
-/// with ANSI colors (cyan path, yellow line, magenta col, bold-red matched
-/// text) and a 28-byte radius excerpt with `…` clipping markers.
-pub fn write_match<W: Write>(out: &mut W, m: &Match, count_only: bool) -> io::Result<()> {
-    if count_only {
-        return Ok(());
-    }
-
-    let (prefix, matched, suffix, clipped_left, clipped_right) =
-        make_excerpt(&m.line, m.match_start, m.match_end, 28);
-
-    write!(
-        out,
-        "\x1b[36m{}\x1b[0m:\x1b[33m{}\x1b[0m:\x1b[35m{}\x1b[0m ",
-        m.path.display(),
-        m.line_number,
-        m.column
-    )?;
-
-    if clipped_left {
-        write!(out, "…")?;
-    }
-    write!(out, "{}\x1b[1;31m{}\x1b[0m{}", prefix, matched, suffix)?;
-    if clipped_right {
-        write!(out, "…")?;
-    }
-    writeln!(out)
-}
-
-/// Emit aggregated `path:count` lines (for count mode).
-#[allow(dead_code)] // kept for tests; production scanners write a single line directly
-pub fn write_counts<W: Write>(out: &mut W, counts: &HashMap<PathBuf, usize>) -> io::Result<()> {
-    // Sort paths for deterministic output.
-    let mut paths: Vec<&PathBuf> = counts.keys().collect();
-    paths.sort();
-    for path in paths {
-        let count = counts[path];
-        writeln!(out, "{}:{}", path.display(), count)?;
-    }
-    Ok(())
 }
 
 /// Create a human-readable excerpt around a match span with a configurable
@@ -1060,19 +990,8 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // make_excerpt / write_match / write_counts
+    // make_excerpt
     // -------------------------------------------------------------------
-
-    fn build_match(line: &[u8], line_number: u64, match_start: usize, match_end: usize) -> Match {
-        Match {
-            path: std::path::PathBuf::from("/tmp/example.txt"),
-            line_number,
-            column: match_start + 1,
-            match_start,
-            match_end,
-            line: line.to_vec(),
-        }
-    }
 
     #[test]
     fn test_make_excerpt_short_line() {
@@ -1162,51 +1081,5 @@ mod tests {
         // characters; either way, it must be a valid `String`
         // and contain at least the ASCII portion intact.
         assert!(matched.starts_with("w") || matched.starts_with('\u{FFFD}'));
-    }
-
-    #[test]
-    fn test_write_match_count_mode_is_noop() {
-        let mut buf = Vec::new();
-        let m = build_match(b"hello", 1, 0, 5);
-        write_match(&mut buf, &m, true).unwrap();
-        assert!(buf.is_empty());
-    }
-
-    #[test]
-    fn test_write_match_emits_path_line_col_and_excerpt() {
-        let mut buf = Vec::new();
-        let m = build_match(b"hello world", 7, 6, 11);
-        write_match(&mut buf, &m, false).unwrap();
-        let s = String::from_utf8(buf).unwrap();
-        // The line and column are colored via ANSI escapes; assert
-        // the structural pieces and the literal text.
-        assert!(s.contains("/tmp/example.txt"));
-        assert!(s.contains("7")); // line number
-        assert!(s.contains("world")); // matched text
-        assert!(s.ends_with('\n'));
-    }
-
-    #[test]
-    fn test_write_counts_sorts_and_emits_per_path() {
-        let mut counts: HashMap<PathBuf, usize> = HashMap::new();
-        counts.insert(PathBuf::from("/b.txt"), 5);
-        counts.insert(PathBuf::from("/a.txt"), 3);
-        counts.insert(PathBuf::from("/c.txt"), 1);
-        let mut buf = Vec::new();
-        write_counts(&mut buf, &counts).unwrap();
-        let s = String::from_utf8(buf).unwrap();
-        // Sorted alphabetically.
-        let mut lines = s.lines();
-        assert_eq!(lines.next(), Some("/a.txt:3"));
-        assert_eq!(lines.next(), Some("/b.txt:5"));
-        assert_eq!(lines.next(), Some("/c.txt:1"));
-    }
-
-    #[test]
-    fn test_write_counts_empty_map_emits_nothing() {
-        let counts: HashMap<PathBuf, usize> = HashMap::new();
-        let mut buf = Vec::new();
-        write_counts(&mut buf, &counts).unwrap();
-        assert!(buf.is_empty());
     }
 }

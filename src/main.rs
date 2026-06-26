@@ -24,21 +24,15 @@ use crate::ignore_filter::{build_gitignore_matchers, should_ignore_path};
 use crate::matcher::ThreadMatcher;
 use crate::output::collector_loop;
 use crate::runtime::spawn_worker_thread;
-use crate::search::{BudgetSync, MappingRegistry, SearchContext, search_loop};
+use crate::search::{SearchContext, search_loop};
 use crate::stats::{
-    DISCOVERY_THREADS, MAPPED_BYTES, MAX_OPEN_DIRS, PENDING_DIR_TASKS, PENDING_FILE_TASKS,
-    TASKS_PROCESSED,
+    DISCOVERY_THREADS, MAX_OPEN_DIRS, PENDING_DIR_TASKS, PENDING_FILE_TASKS, TASKS_PROCESSED,
 };
 use crate::types::{Cli, MatchResult, Task};
 
 fn main() -> io::Result<()> {
     let cli = Cli::parse();
     let search_threads = cli.threads.max(1);
-    let ram_budget_bytes = cli
-        .ram_budget
-        .saturating_mul(1024)
-        .saturating_mul(1024)
-        .saturating_mul(1024);
 
     let dir_injector = Arc::new(Injector::<Task>::new());
     let file_injector = Arc::new(Injector::<Task>::new());
@@ -52,8 +46,6 @@ fn main() -> io::Result<()> {
     let search_stealers: Vec<Stealer<Task>> = search_workers.iter().map(Worker::stealer).collect();
 
     let open_dir_semaphore = Arc::new((Mutex::new(MAX_OPEN_DIRS), Condvar::new()));
-    let budget_sync = BudgetSync::new();
-    let mapping_registry = MappingRegistry::new();
     let gitignore = Arc::new(build_gitignore_matchers(&cli.paths, cli.respect_gitignore)?);
 
     seed_initial_tasks(
@@ -79,9 +71,6 @@ fn main() -> io::Result<()> {
 
     let search_ctx = SearchContext {
         file_injector: Arc::clone(&file_injector),
-        ram_budget_bytes,
-        budget_sync: budget_sync.clone(),
-        mapping_registry: mapping_registry.clone(),
         tx: tx.clone(),
         cli: cli.clone(),
         gitignore,
@@ -105,10 +94,6 @@ fn main() -> io::Result<()> {
     let _ = collector_handle.join();
 
     if cli.debug_stats {
-        eprintln!(
-            "debug: mapped_bytes={}",
-            MAPPED_BYTES.load(Ordering::Acquire)
-        );
         eprintln!(
             "debug: active_threads={}",
             stats::ACTIVE_THREADS.load(Ordering::Acquire)

@@ -1,14 +1,10 @@
 use clap::Parser;
-use memmap2::Mmap;
-use std::ops::Range;
 use std::path::PathBuf;
 
 #[derive(Debug)]
 pub enum Task {
     ScanDir(PathBuf),
     SearchFile(PathBuf),
-    #[allow(dead_code)]
-    ChunkSearch(std::sync::Arc<Mmap>, Range<usize>),
 }
 
 #[derive(Debug)]
@@ -26,9 +22,6 @@ pub struct MatchResult {
 pub struct Cli {
     #[arg(short = 't', long = "threads", default_value_t = 64)]
     pub threads: usize,
-
-    #[arg(short = 'r', long = "ram-budget", default_value_t = 2)]
-    pub ram_budget: usize,
 
     #[arg(short = 'i', long = "ignore-case")]
     pub ignore_case: bool,
