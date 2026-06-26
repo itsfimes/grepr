@@ -99,16 +99,11 @@ fn strip_ansi(s: &str) -> String {
     out
 }
 
-/// Extract the basename of `path` as a `&str`.
 fn basename(path: &Path) -> &str {
     path.file_name()
         .and_then(|n| n.to_str())
         .expect("path must have a UTF-8 basename")
 }
-
-// ---------------------------------------------------------------------------
-// 1. Literal match
-// ---------------------------------------------------------------------------
 
 #[test]
 fn literal_match_finds_lines_containing_pattern() {
@@ -136,10 +131,6 @@ fn literal_match_finds_lines_containing_pattern() {
         "expected line 4 match in: {plain:?}"
     );
 }
-
-// ---------------------------------------------------------------------------
-// 2. Case-insensitive literal match (-i)
-// ---------------------------------------------------------------------------
 
 #[test]
 fn ignore_case_literal_matches_mixed_case() {
@@ -178,10 +169,6 @@ fn case_sensitive_literal_does_not_match_wrong_case() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// 3. Regex match (implicit, pattern contains a metachar)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn regex_match_implicit_dot_metachar() {
     let dir = TempDir::new();
@@ -206,10 +193,6 @@ fn regex_match_implicit_dot_metachar() {
         "bar should not match: {plain:?}"
     );
 }
-
-// ---------------------------------------------------------------------------
-// 4. Count mode (-c) on all of the above
-// ---------------------------------------------------------------------------
 
 #[test]
 fn count_mode_literal() {
@@ -260,10 +243,6 @@ fn count_mode_regex() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// 5. Multiple matches on one line are reported once (moonshot dedup)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn multiple_matches_on_one_line_collapse_to_one() {
     let dir = TempDir::new();
@@ -297,10 +276,6 @@ fn multiple_matches_on_one_line_collapse_to_one() {
     assert!(lines2[1].contains(&format!("{name}:3:")));
 }
 
-// ---------------------------------------------------------------------------
-// 6. Cross-line matches are rejected
-// ---------------------------------------------------------------------------
-
 #[test]
 fn cross_line_pattern_is_rejected() {
     let dir = TempDir::new();
@@ -327,10 +302,6 @@ fn cross_line_pattern_is_rejected() {
         "cross-line pattern must not be counted, got: {plain2:?}"
     );
 }
-
-// ---------------------------------------------------------------------------
-// 7. Binary files are skipped/ignored without crashing
-// ---------------------------------------------------------------------------
 
 #[test]
 fn binary_file_with_nul_byte_does_not_crash() {
@@ -362,10 +333,6 @@ fn binary_file_with_nul_byte_does_not_crash() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// 8. Empty pattern handled gracefully
-// ---------------------------------------------------------------------------
-
 #[test]
 fn empty_pattern_does_not_crash() {
     let dir = TempDir::new();
@@ -382,10 +349,6 @@ fn empty_pattern_does_not_crash() {
         "expected file path in output for empty pattern: {plain:?}"
     );
 }
-
-// ---------------------------------------------------------------------------
-// 9. File with no trailing newline still reports matches on the final line
-// ---------------------------------------------------------------------------
 
 #[test]
 fn no_trailing_newline_still_matches() {
@@ -413,10 +376,6 @@ fn no_trailing_newline_still_matches() {
         "expected count 1 for unterminated line: {plain2:?}"
     );
 }
-
-// ---------------------------------------------------------------------------
-// 10. Multiple files in one invocation produce per-file paths
-// ---------------------------------------------------------------------------
 
 #[test]
 fn multiple_files_count_mode_lists_each_path() {

@@ -337,7 +337,6 @@ pub fn rare_byte_of(pattern: &[u8]) -> Option<u8> {
 /// `data` always rejects (the 2-gram cannot fit) and an empty pattern
 /// produces no filter at all.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)] // ngram2/rare_byte accessors are used by tests and may be used by downstream debug code
 pub struct RareByteFilter {
     /// 2-byte n-gram signature; `None` for very short patterns (≤ 1
     /// byte), in which case `rare_byte` is used instead.
@@ -378,7 +377,6 @@ impl RareByteFilter {
             });
         }
 
-        // pattern.len() == 1: single-byte probe of the rarest byte.
         let rare_byte = rare_byte_of(pattern);
         Some(Self {
             ngram2: None,
@@ -460,7 +458,6 @@ pub fn looks_like_regex(pattern: &str) -> bool {
     let mut chars = pattern.chars();
     while let Some(c) = chars.next() {
         if c == '\\' {
-            // Skip the escaped character entirely.
             let _ = chars.next();
             continue;
         }

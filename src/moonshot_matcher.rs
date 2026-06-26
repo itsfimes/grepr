@@ -1,21 +1,10 @@
-// ---------------------------------------------------------------------------
-// Moonshot matcher (grepr main integration)
+// Moonshot matcher (grepr main integration).
 //
 // Mirrors the `moonshot::MoonshotMatcher` / `RegexFinder` pair from
 // the prototype in `./moonshot/grepr-moonshot/src/moonshot.rs`, but
-// structured as a per-matcher component to be reused by `search.rs`:
+// structured as a per-matcher component to be reused by `search.rs`.
 //
-//   * `MoonshotMatcher::new(pattern, ignore_case)` builds either a
-//     `memmem::Finder` (literal) or a `regex::bytes::Regex` plus an
-//     optional HIR-derived substring prefilter (regex).
-//   * `MoonshotMatcher::find_iter(data, line_index)` is a
-//     `find_iter`-style scan that returns absolute byte offsets,
-//     rejects cross-line matches, and enforces one-match-per-line.
-//   * `MoonshotMatcher::rare_byte_filter()` exposes the 2-byte
-//     n-gram negative filter so callers can short-circuit before
-//     invoking `find_iter`.
-//
-// The soundness properties of the prototype prefilter are preserved:
+// Soundness properties of the prototype prefilter are preserved:
 //
 //   * For `-i` regex mode, the effective `(?i:...)` regex is built
 //     from the wrapped pattern, but the rare-byte prefilter is
@@ -28,15 +17,6 @@
 //     the rare-byte filter is built from the same lowercased bytes
 //     so it operates on the same byte stream the finder scans
 //     (after the consumer has lowercased the buffer).
-//
-// Cross-line rejection mirrors the prototype:
-//
-//   * Literal: a match whose `start + needle_len > line_end` is
-//     rejected (it would span a newline).
-//   * Regex: a match whose `end > line_end` is rejected and
-//     position advances to `start + 1` (not `end`) so same-line
-//     matches starting between `start` and `end` are not skipped.
-// ---------------------------------------------------------------------------
 
 use crate::moonshot_common::{LineIndex, RareByteFilter, looks_like_regex};
 use memchr::memmem;
@@ -48,10 +28,6 @@ use std::io;
 /// Minimum prefilter literal length (in bytes) worth bothering with.
 /// Shorter prefilters produce too many candidates to be useful.
 const MIN_PREFILTER_LEN: usize = 2;
-
-// ---------------------------------------------------------------------------
-// RegexFinder
-// ---------------------------------------------------------------------------
 
 /// A compiled regex plus an optional literal-substring prefilter.
 ///
@@ -76,10 +52,6 @@ pub struct RegexFinder {
     pub prefilter_pattern: Option<Vec<u8>>,
 }
 
-// ---------------------------------------------------------------------------
-// MoonshotMatcher
-// ---------------------------------------------------------------------------
-
 /// Either a literal substring matcher (`memmem::Finder`) or a
 /// regex matcher (`RegexFinder`).  Built once per scanner and
 /// shared across files.
@@ -93,14 +65,11 @@ pub enum MoonshotMatcher {
 }
 
 impl MoonshotMatcher {
-    /// Build a moonshot matcher from a `pattern`.  When
-    /// `ignore_case` is `true`:
-    ///   * regex patterns are wrapped in `(?i:...)`,
-    ///   * literal patterns have their needle ASCII-lowercased.
+    /// Build a moonshot matcher from a `pattern`.
     ///
-    /// In both modes the consumer must ASCII-lowercase the buffer
-    /// before passing it to [`find_iter`](Self::find_iter) when
-    /// `ignore_case` is `true`.
+    /// When `ignore_case` is `true`, the consumer must also
+    /// ASCII-lowercase the buffer before passing it to
+    /// [`find_iter`](Self::find_iter).
     pub fn new(pattern: &str, ignore_case: bool) -> io::Result<Self> {
         if looks_like_regex(pattern) {
             let effective = if ignore_case {
@@ -172,27 +141,13 @@ impl MoonshotMatcher {
         }
     }
 
-    /// Scan `data` for matches and return their absolute byte
-    /// offsets as `(start, end)` pairs.
+    /// Scan `data` for matches, returning absolute byte offsets
+    /// as `(start, end)` pairs.
     ///
-    /// Behaviour:
-    ///   * **Literal mode** uses `memmem::Finder::find_iter` and
-    ///     rejects hits where `start + needle_len > line_end` (the
-    ///     match would span a `\n`).
-    ///   * **Regex mode** first applies the optional `memmem`
-    ///     substring prefilter as a gate (no hits if the prefilter
-    ///     is absent in the buffer), then uses
-    ///     `regex::Regex::find_at` with manual position advance
-    ///     that moves to `start + 1` after a cross-line rejection
-    ///     so same-line matches starting between `start` and `end`
-    ///     are not skipped.
-    ///   * Both branches enforce grep's "at most one match per
-    ///     line" semantics by tracking the last emitted line
-    ///     start.
-    ///
-    /// For `-i` mode the buffer must be the ASCII-lowercased copy
-    /// of the original data; both the literal and the regex branch
-    /// operate on the same byte stream.
+    /// Rejects matches that span a `\n`.  Enforces grep's "at most
+    /// one match per line" semantics by tracking the last emitted
+    /// line start.  For `-i` mode, `data` must be the
+    /// ASCII-lowercased copy of the original buffer.
     pub fn find_iter(&self, data: &[u8], line_index: &LineIndex) -> Vec<(usize, usize)> {
         match self {
             Self::Literal(finder) => {
@@ -257,10 +212,6 @@ impl MoonshotMatcher {
     }
 }
 
-// ---------------------------------------------------------------------------
-// HIR-based required-literal extraction
-// ---------------------------------------------------------------------------
-
 /// Try to extract a required literal substring from a regex pattern.
 ///
 /// The extracted literal is one that the regex *must* contain in
@@ -278,7 +229,6 @@ impl MoonshotMatcher {
 pub fn extract_prefilter(pattern: &str) -> Option<String> {
     if let Ok(hir) = Parser::new().parse(pattern)
         && let Some(lit) = first_required_literal(&hir)
-        && !lit.is_empty()
     {
         return Some(lit);
     }
@@ -345,17 +295,9 @@ pub fn is_literal_extractable(hir: &Hir) -> bool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // -------------------------------------------------------------------
-    // HIR extraction
-    // -------------------------------------------------------------------
 
     #[test]
     fn test_extract_prefilter_hir() {
@@ -381,10 +323,6 @@ mod tests {
         assert_eq!(extract_prefilter("a*foo"), None);
         assert_eq!(extract_prefilter("abc[0-9]+xyz"), Some("abc".to_string()));
     }
-
-    // -------------------------------------------------------------------
-    // Construction
-    // -------------------------------------------------------------------
 
     #[test]
     fn test_new_literal_compiles_to_finder() {
@@ -427,10 +365,6 @@ mod tests {
         }
     }
 
-    // -------------------------------------------------------------------
-    // find_iter — literal mode
-    // -------------------------------------------------------------------
-
     #[test]
     fn test_find_iter_literal_basic() {
         let m = MoonshotMatcher::new("foo", false).unwrap();
@@ -471,10 +405,6 @@ mod tests {
         let hits = m.find_iter(&lowered, &idx);
         assert_eq!(hits, vec![(0, 3), (12, 15)]);
     }
-
-    // -------------------------------------------------------------------
-    // find_iter — regex mode
-    // -------------------------------------------------------------------
 
     #[test]
     fn test_find_iter_regex_basic() {
@@ -544,10 +474,6 @@ mod tests {
         let hits = m.find_iter(data, &idx);
         assert_eq!(hits.len(), 2);
     }
-
-    // -------------------------------------------------------------------
-    // rare_byte_filter accessor
-    // -------------------------------------------------------------------
 
     #[test]
     fn test_rare_byte_filter_literal() {

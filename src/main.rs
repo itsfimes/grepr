@@ -127,10 +127,11 @@ fn seed_initial_tasks(
     respect_gitignore: bool,
 ) -> io::Result<()> {
     for path in paths {
-        if should_ignore_path(path, path.is_dir(), gitignore, respect_gitignore) {
+        let is_dir = path.is_dir();
+        if should_ignore_path(path, is_dir, gitignore, respect_gitignore) {
             continue;
         }
-        if path.is_dir() {
+        if is_dir {
             PENDING_DIR_TASKS.fetch_add(1, Ordering::AcqRel);
             dir_injector.push(Task::ScanDir(path.clone()));
         } else if path.is_file() {
