@@ -1,6 +1,7 @@
 use crate::ignore_filter::{is_probably_binary_file, should_ignore_path};
 use crate::matcher::ThreadMatcher;
-use crate::moonshot_common::trim_newline;
+use crate::moonshot_common::{LineIndex, trim_newline};
+use crate::moonshot_matcher::MoonshotMatcher;
 use crate::scheduler::pop_task;
 use crate::stats::{
     CHUNK_TARGET_SIZE, MAPPED_BYTES, PENDING_DIR_TASKS, PENDING_FILE_TASKS, SMALL_FILE_THRESHOLD,
@@ -12,6 +13,7 @@ use crossbeam_deque::{Injector, Stealer, Worker};
 use ignore::gitignore::Gitignore;
 use memchr::{memchr, memchr_iter};
 use memmap2::{Advice, Mmap};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
@@ -40,6 +42,7 @@ impl BudgetSync {
     }
 }
 
+#[allow(dead_code)]
 struct MappingHolder {
     mmap: Arc<Mmap>,
     size: usize,
@@ -68,6 +71,7 @@ impl MappingRegistry {
         }
     }
 
+    #[allow(dead_code)]
     pub fn insert(
         &self,
         mmap: Arc<Mmap>,
@@ -88,12 +92,14 @@ impl MappingRegistry {
         guard.insert(key, holder);
     }
 
+    #[allow(dead_code)]
     pub fn path_for(&self, mmap: &Arc<Mmap>) -> Option<PathBuf> {
         let key = Arc::as_ptr(mmap) as usize;
         let guard = self.map.lock().expect("mapping registry lock poisoned");
         guard.get(&key).map(|holder| holder.path.clone())
     }
 
+    #[allow(dead_code)]
     pub fn mark_chunk_complete(&self, mmap: &Arc<Mmap>) {
         let key = Arc::as_ptr(mmap) as usize;
         let mut guard = self.map.lock().expect("mapping registry lock poisoned");
@@ -111,6 +117,7 @@ impl MappingRegistry {
     }
 }
 
+#[allow(dead_code)]
 struct ChunkDropRelease {
     mmap: Arc<Mmap>,
     registry: MappingRegistry,
@@ -174,6 +181,41 @@ pub fn search_loop(
     }
 }
 
+/// RAII guard that releases a reserved mmap budget on drop.  Held by
+/// the whole-buffer moonshot scan path for the lifetime of the
+/// per-file scan so the budget is released on every exit path
+/// (success or early failure).
+struct MmapBudgetGuard {
+    size: usize,
+    sync: BudgetSync,
+}
+
+impl Drop for MmapBudgetGuard {
+    fn drop(&mut self) {
+        MAPPED_BYTES.fetch_sub(self.size, Ordering::AcqRel);
+        self.sync.notify_all();
+    }
+}
+
+/// Either an in-memory read of the file (`std::fs::read`) or a
+/// memory-mapped file.  `as_slice` returns the underlying bytes
+/// without copying; the lifetime of the returned `&[u8]` is tied to
+/// `&self` (the `Mmap` must remain alive for the duration of the
+/// borrow).
+enum OwnedFile {
+    Read(Vec<u8>),
+    Mmap(Arc<Mmap>),
+}
+
+impl OwnedFile {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Read(v) => v.as_slice(),
+            Self::Mmap(m) => m.as_ref(),
+        }
+    }
+}
+
 pub fn handle_search_file(path: PathBuf, matcher: &ThreadMatcher, ctx: &SearchContext) {
     if should_ignore_path(
         &path,
@@ -198,73 +240,114 @@ pub fn handle_search_file(path: PathBuf, matcher: &ThreadMatcher, ctx: &SearchCo
     };
 
     let file_size = metadata.len() as usize;
+
+    // Read the whole file into memory, or mmap it for large files.
+    // The mmap path reserves a RAM budget; `mmap_guard` releases it on
+    // every exit path (RAII).  Manual releases before
+    // `mmap_guard = Some(...)` cover the open/map failure cases where
+    // the guard has not yet been constructed.
+    let owned: OwnedFile;
+    let mmap_guard: Option<MmapBudgetGuard>;
+
     if ctx.cli.no_mmap || file_size < SMALL_FILE_THRESHOLD {
-        let _ = search_small_file(&path, matcher, &ctx.tx);
-        PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
-        return;
+        match std::fs::read(&path) {
+            Ok(data) => {
+                owned = OwnedFile::Read(data);
+                mmap_guard = None;
+            }
+            Err(_) => {
+                PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
+                return;
+            }
+        }
+    } else {
+        if reserve_mmap_budget(file_size, ctx.ram_budget_bytes, &ctx.budget_sync).is_err() {
+            PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
+            return;
+        }
+        let file = match File::open(&path) {
+            Ok(f) => f,
+            Err(_) => {
+                MAPPED_BYTES.fetch_sub(file_size, Ordering::AcqRel);
+                ctx.budget_sync.notify_all();
+                PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
+                return;
+            }
+        };
+        let mmap = match unsafe { Mmap::map(&file) } {
+            Ok(mm) => mm,
+            Err(_) => {
+                MAPPED_BYTES.fetch_sub(file_size, Ordering::AcqRel);
+                ctx.budget_sync.notify_all();
+                PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
+                return;
+            }
+        };
+        let _ = mmap.advise(Advice::Sequential);
+        owned = OwnedFile::Mmap(Arc::new(mmap));
+        mmap_guard = Some(MmapBudgetGuard {
+            size: file_size,
+            sync: ctx.budget_sync.clone(),
+        });
     }
 
-    if reserve_mmap_budget(file_size, ctx.ram_budget_bytes, &ctx.budget_sync).is_err() {
-        PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
-        return;
-    }
+    let original_slice: &[u8] = owned.as_slice();
 
-    let file = match File::open(&path) {
-        Ok(f) => f,
+    let line_index = LineIndex::build(original_slice);
+
+    // For `-i` mode, build a lowercased copy for the MoonshotMatcher.
+    // Lowercasing is byte-by-byte and preserves length, so every
+    // offset in the lowercased buffer is also a valid offset in the
+    // original buffer — the single `LineIndex` is shared between the
+    // scan and the line-content extraction.
+    let scan_buf: Cow<[u8]> = if ctx.cli.ignore_case {
+        Cow::Owned(
+            original_slice
+                .iter()
+                .map(|b| b.to_ascii_lowercase())
+                .collect(),
+        )
+    } else {
+        Cow::Borrowed(original_slice)
+    };
+
+    let moonshot: MoonshotMatcher = match matcher.to_moonshot() {
+        Ok(m) => m,
         Err(_) => {
-            MAPPED_BYTES.fetch_sub(file_size, Ordering::AcqRel);
-            ctx.budget_sync.notify_all();
+            drop(mmap_guard);
             PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
             return;
         }
     };
 
-    let mmap = match unsafe { Mmap::map(&file) } {
-        Ok(mm) => mm,
-        Err(_) => {
-            MAPPED_BYTES.fetch_sub(file_size, Ordering::AcqRel);
-            ctx.budget_sync.notify_all();
-            PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
-            return;
-        }
-    };
-
-    let _ = mmap.advise(Advice::Sequential);
-
-    let mmap = Arc::new(mmap);
-    let ranges = split_line_aligned_ranges(mmap.len(), ctx.cli.threads.max(1), mmap.as_ref());
-    if ranges.is_empty() {
-        MAPPED_BYTES.fetch_sub(file_size, Ordering::AcqRel);
-        ctx.budget_sync.notify_all();
+    if let Some(filter) = moonshot.rare_byte_filter()
+        && !filter.matches(&scan_buf)
+    {
+        drop(mmap_guard);
         PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
         return;
     }
 
-    ctx.mapping_registry.insert(
-        Arc::clone(&mmap),
-        file_size,
-        path.clone(),
-        ranges.len(),
-        ctx.budget_sync.clone(),
-    );
+    let hits = moonshot.find_iter(&scan_buf, &line_index);
 
-    let extra = ranges.len().saturating_sub(1);
-    if extra > 0 {
-        PENDING_FILE_TASKS.fetch_add(extra, Ordering::AcqRel);
+    for (start, end) in hits {
+        let (line_start, line_end) = line_index.line_bounds(start);
+        let line = trim_newline(&original_slice[line_start..line_end]);
+        let line_number = line_index.line_number(start);
+        let local_start = start - line_start;
+        let local_end = end - line_start;
+        let _ = ctx.tx.send(MatchResult {
+            path: path.clone(),
+            line_number,
+            column: local_start + 1,
+            match_start: local_start,
+            match_end: local_end,
+            line: line.to_vec(),
+        });
     }
 
-    let mut first_done = false;
-    for range in ranges {
-        if !first_done {
-            first_done = true;
-            // Execute the first chunk inline to reduce queue overhead for hot workers.
-            handle_chunk_search(Arc::clone(&mmap), range, matcher, ctx);
-            PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
-        } else {
-            ctx.file_injector
-                .push(Task::ChunkSearch(Arc::clone(&mmap), range));
-        }
-    }
+    drop(mmap_guard);
+    PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
 }
 
 pub fn reserve_mmap_budget(
@@ -307,6 +390,7 @@ pub fn reserve_mmap_budget(
     }
 }
 
+#[allow(dead_code)]
 pub fn search_small_file(
     path: &Path,
     matcher: &ThreadMatcher,
@@ -339,6 +423,7 @@ pub fn search_small_file(
     Ok(())
 }
 
+#[allow(dead_code)]
 pub fn split_line_aligned_ranges(
     file_size: usize,
     search_threads: usize,
@@ -391,6 +476,7 @@ pub fn split_line_aligned_ranges(
     ranges
 }
 
+#[allow(dead_code)]
 pub fn handle_chunk_search(
     mmap: Arc<Mmap>,
     range: Range<usize>,

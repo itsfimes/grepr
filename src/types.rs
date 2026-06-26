@@ -7,6 +7,7 @@ use std::path::PathBuf;
 pub enum Task {
     ScanDir(PathBuf),
     SearchFile(PathBuf),
+    #[allow(dead_code)]
     ChunkSearch(std::sync::Arc<Mmap>, Range<usize>),
 }
 
