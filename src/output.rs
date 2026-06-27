@@ -10,7 +10,7 @@ pub fn collector_loop(rx: Receiver<MatchResult>, count_mode: bool) {
     if count_mode {
         let mut counts: HashMap<PathBuf, usize> = HashMap::new();
         while let Ok(hit) = rx.recv() {
-            *counts.entry(hit.path).or_insert(0) += 1;
+            *counts.entry((*hit.path).clone()).or_insert(0) += 1;
         }
         for (path, count) in counts {
             let _ = writeln!(out, "{}:{}", path.display(), count);

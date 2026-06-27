@@ -1,5 +1,6 @@
 use clap::Parser;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub enum Task {
@@ -9,7 +10,7 @@ pub enum Task {
 
 #[derive(Debug)]
 pub struct MatchResult {
-    pub path: PathBuf,
+    pub path: Arc<PathBuf>,
     pub line_number: u64,
     pub column: usize,
     pub match_start: usize,

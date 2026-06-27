@@ -89,7 +89,9 @@ pub fn handle_search_file(path: PathBuf, matcher: &ThreadMatcher, ctx: &SearchCo
         return;
     }
 
-    let metadata = match std::fs::metadata(&path) {
+    let path = std::sync::Arc::new(path);
+
+    let metadata = match std::fs::metadata(&*path) {
         Ok(m) => m,
         Err(_) => {
             PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
@@ -103,7 +105,7 @@ pub fn handle_search_file(path: PathBuf, matcher: &ThreadMatcher, ctx: &SearchCo
     // The moonshot path runs the whole-buffer scan over `owned`
     // regardless of which arm produced it.
     let owned: OwnedFile = if ctx.cli.no_mmap || file_size < SMALL_FILE_THRESHOLD {
-        match std::fs::read(&path) {
+        match std::fs::read(&*path) {
             Ok(data) => OwnedFile::Read(data),
             Err(_) => {
                 PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
@@ -111,7 +113,7 @@ pub fn handle_search_file(path: PathBuf, matcher: &ThreadMatcher, ctx: &SearchCo
             }
         }
     } else {
-        let file = match File::open(&path) {
+        let file = match File::open(&*path) {
             Ok(f) => f,
             Err(_) => {
                 PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
@@ -173,7 +175,7 @@ pub fn handle_search_file(path: PathBuf, matcher: &ThreadMatcher, ctx: &SearchCo
         let local_start = start - line_start;
         let local_end = end - line_start;
         let _ = ctx.tx.send(MatchResult {
-            path: path.clone(),
+            path: Arc::clone(&path),
             line_number,
             column: local_start + 1,
             match_start: local_start,
