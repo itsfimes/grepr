@@ -68,7 +68,17 @@ fn main() -> io::Result<()> {
         cli.respect_gitignore,
     )?;
 
-    let (tx, rx) = crossbeam_channel::unbounded::<MatchResult>();
+    // Channel capacity of 1024 provides backpressure: search threads
+    // block on `tx.send()` when the collector is behind, capping
+    // in-flight MatchResults to ~1024 (~150-300KB of memory) instead
+    // of unbounded growth. 1024 is chosen empirically — small enough
+    // to bound memory, large enough to avoid frequent context switches.
+    //
+    // Drain pattern is safe for bounded: the collector thread is the
+    // only consumer and runs concurrently with the producers, draining
+    // `rx` via `recv()`. The collector exits only when all `tx` clones
+    // are dropped, which happens after all worker threads complete.
+    let (tx, rx) = crossbeam_channel::bounded::<MatchResult>(1024);
     let collector_handle = spawn_worker_thread("collector", move || collector_loop(rx, cli.count));
 
     let discovery_handles = spawn_discovery_pool(
