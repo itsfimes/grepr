@@ -10,6 +10,11 @@ mod search;
 mod stats;
 mod types;
 
+use mimalloc::MiMalloc;
+
+#[global_allocator]
+static GLOBAL: MiMalloc = MiMalloc;
+
 use clap::Parser;
 use crossbeam_deque::{Injector, Stealer, Worker};
 use ignore::gitignore::Gitignore;
