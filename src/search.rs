@@ -8,7 +8,7 @@ use crate::types::{MatchResult, Task};
 use crossbeam_channel::Sender;
 use crossbeam_deque::{Injector, Stealer, Worker};
 use ignore::gitignore::Gitignore;
-use memmap2::{Advice, Mmap};
+use memmap2::{Advice, Mmap, UncheckedAdvice};
 use std::borrow::Cow;
 use std::fs::File;
 use std::path::PathBuf;
@@ -183,4 +183,21 @@ pub fn handle_search_file(path: PathBuf, matcher: &ThreadMatcher, ctx: &SearchCo
     }
 
     PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
+
+    // Release mmap pages from the process's RSS promptly. The mmap is
+    // exclusively owned by this thread (no Arc clones were made) and is
+    // file-backed, so dropping pages is safe — they will be repopulated
+    // from the file if needed before the mmap is dropped.
+    if let OwnedFile::Mmap(ref mmap) = owned {
+        // SAFETY: The mmap is file-backed (created via Mmap::map(&file))
+        // and is exclusively owned by this function (no Arc::clone was
+        // made and the mmap is dropped at the end of this scope).
+        // MADV_DONTNEED on a file-backed mapping tells the kernel to
+        // drop the pages from the process's RSS; subsequent access
+        // (which won't happen here because the mmap is dropped
+        // immediately after) would repopulate from the file.
+        let _ = unsafe {
+            mmap.unchecked_advise_range(UncheckedAdvice::DontNeed, 0, mmap.len())
+        };
+    }
 }
