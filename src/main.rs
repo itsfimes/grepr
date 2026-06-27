@@ -37,7 +37,14 @@ use crate::types::{Cli, MatchResult, Task};
 
 fn main() -> io::Result<()> {
     let cli = Cli::parse();
-    let search_threads = cli.threads.max(1);
+    let search_threads = if cli.threads > 0 {
+        cli.threads
+    } else {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(8)
+    }
+    .max(1);
 
     let dir_injector = Arc::new(Injector::<Task>::new());
     let file_injector = Arc::new(Injector::<Task>::new());

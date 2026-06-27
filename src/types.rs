@@ -21,8 +21,8 @@ pub struct MatchResult {
 #[derive(Parser, Debug, Clone)]
 #[command(name = "pgrep")]
 pub struct Cli {
-    #[arg(short = 't', long = "threads", default_value_t = 64)]
-    pub threads: usize,
+    #[arg(short = 't', long = "threads", default_value_t = 0)]
+    pub threads: usize, // 0 = auto-detect at runtime via available_parallelism()
 
     #[arg(short = 'i', long = "ignore-case")]
     pub ignore_case: bool,
