@@ -166,9 +166,7 @@ pub fn handle_search_file(path: PathBuf, matcher: &ThreadMatcher, ctx: &SearchCo
         return;
     }
 
-    let hits = moonshot.find_iter(&scan_buf, &line_index);
-
-    for (start, end) in hits {
+    moonshot.find_iter(&scan_buf, &line_index, |start, end| {
         let (line_start, line_end) = line_index.line_bounds(start);
         let line = trim_newline(&original_slice[line_start..line_end]);
         let line_number = line_index.line_number(start);
@@ -182,7 +180,7 @@ pub fn handle_search_file(path: PathBuf, matcher: &ThreadMatcher, ctx: &SearchCo
             match_end: local_end,
             line: line.to_vec(),
         });
-    }
+    });
 
     PENDING_FILE_TASKS.fetch_sub(1, Ordering::AcqRel);
 

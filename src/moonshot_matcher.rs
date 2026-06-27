@@ -141,18 +141,25 @@ impl MoonshotMatcher {
         }
     }
 
-    /// Scan `data` for matches, returning absolute byte offsets
-    /// as `(start, end)` pairs.
+    /// Scan `data` for matches, invoking `on_match` once per match
+    /// with absolute byte offsets as `(start, end)` pairs.
     ///
     /// Rejects matches that span a `\n`.  Enforces grep's "at most
     /// one match per line" semantics by tracking the last emitted
     /// line start.  For `-i` mode, `data` must be the
     /// ASCII-lowercased copy of the original buffer.
-    pub fn find_iter(&self, data: &[u8], line_index: &LineIndex) -> Vec<(usize, usize)> {
+    ///
+    /// Matches are reported one at a time via the callback, so the
+    /// caller does not need to allocate a `Vec` to collect them.
+    pub fn find_iter<F: FnMut(usize, usize)>(
+        &self,
+        data: &[u8],
+        line_index: &LineIndex,
+        mut on_match: F,
+    ) {
         match self {
             Self::Literal(finder) => {
                 let needle_len = finder.needle().len();
-                let mut hits: Vec<(usize, usize)> = Vec::new();
                 let mut last_line_start: Option<usize> = None;
                 for offset in finder.find_iter(data) {
                     let (line_start, line_end) = line_index.line_bounds(offset);
@@ -166,9 +173,8 @@ impl MoonshotMatcher {
                         continue;
                     }
                     last_line_start = Some(line_start);
-                    hits.push((offset, offset + needle_len));
+                    on_match(offset, offset + needle_len);
                 }
-                hits
             }
             Self::Regex(rf) => {
                 // Optional substring prefilter gate: if the regex
@@ -177,9 +183,8 @@ impl MoonshotMatcher {
                 if let Some(prefilter) = &rf.prefilter
                     && prefilter.find_iter(data).next().is_none()
                 {
-                    return Vec::new();
+                    return;
                 }
-                let mut hits: Vec<(usize, usize)> = Vec::new();
                 let mut last_line_start: Option<usize> = None;
                 // Manual loop with `find_at`: when a cross-line
                 // match is rejected, advance to `start + 1` (not
@@ -203,10 +208,9 @@ impl MoonshotMatcher {
                         continue;
                     }
                     last_line_start = Some(line_start);
-                    hits.push((start, end));
+                    on_match(start, end);
                     pos = end;
                 }
-                hits
             }
         }
     }
@@ -370,7 +374,8 @@ mod tests {
         let m = MoonshotMatcher::new("foo", false).unwrap();
         let data = b"foo bar\nbaz foo\nqux\n";
         let idx = LineIndex::build(data);
-        let hits = m.find_iter(data, &idx);
+        let mut hits = Vec::new();
+        m.find_iter(data, &idx, |start, end| hits.push((start, end)));
         assert_eq!(hits, vec![(0, 3), (12, 15)]);
     }
 
@@ -381,7 +386,8 @@ mod tests {
         // match (grep's one-match-per-line semantics).
         let data = b"ababab\ncd\n";
         let idx = LineIndex::build(data);
-        let hits = m.find_iter(data, &idx);
+        let mut hits = Vec::new();
+        m.find_iter(data, &idx, |start, end| hits.push((start, end)));
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0], (0, 1));
     }
@@ -392,7 +398,8 @@ mod tests {
         let m = MoonshotMatcher::new("foo\nbar", false).unwrap();
         let data = b"foo\nbar\nqux\n";
         let idx = LineIndex::build(data);
-        let hits = m.find_iter(data, &idx);
+        let mut hits = Vec::new();
+        m.find_iter(data, &idx, |start, end| hits.push((start, end)));
         assert!(hits.is_empty(), "cross-line literal must be rejected");
     }
 
@@ -402,7 +409,8 @@ mod tests {
         let original = b"foo bar\nBAZ foo\nqux\n".to_vec();
         let lowered: Vec<u8> = original.iter().map(|b| b.to_ascii_lowercase()).collect();
         let idx = LineIndex::build(&lowered);
-        let hits = m.find_iter(&lowered, &idx);
+        let mut hits = Vec::new();
+        m.find_iter(&lowered, &idx, |start, end| hits.push((start, end)));
         assert_eq!(hits, vec![(0, 3), (12, 15)]);
     }
 
@@ -411,7 +419,8 @@ mod tests {
         let m = MoonshotMatcher::new(r"f[oO]+", false).unwrap();
         let data = b"foo bar\nfooo\nqux\nfO";
         let idx = LineIndex::build(data);
-        let hits = m.find_iter(data, &idx);
+        let mut hits = Vec::new();
+        m.find_iter(data, &idx, |start, end| hits.push((start, end)));
         // Three matches: line 1, line 2, line 4 (line 3 has none).
         // The 4th line has no trailing `\n`; matches there still
         // count.
@@ -423,7 +432,8 @@ mod tests {
         let m = MoonshotMatcher::new("foo.bar", false).unwrap();
         let data = b"fooXbar\nqux\n";
         let idx = LineIndex::build(data);
-        let hits = m.find_iter(data, &idx);
+        let mut hits = Vec::new();
+        m.find_iter(data, &idx, |start, end| hits.push((start, end)));
         // The match is contained in a single line so it counts.
         assert_eq!(hits.len(), 1);
     }
@@ -433,7 +443,8 @@ mod tests {
         let m = MoonshotMatcher::new("(?s)foo.bar", false).unwrap();
         let data = b"foo\nbar\nqux\n";
         let idx = LineIndex::build(data);
-        let hits = m.find_iter(data, &idx);
+        let mut hits = Vec::new();
+        m.find_iter(data, &idx, |start, end| hits.push((start, end)));
         assert!(hits.is_empty(), "dotall cross-line must be rejected");
     }
 
@@ -447,7 +458,8 @@ mod tests {
         let m = MoonshotMatcher::new("(?s)a..b", false).unwrap();
         let data = b"a\nabxb\n";
         let idx = LineIndex::build(data);
-        let hits = m.find_iter(data, &idx);
+        let mut hits = Vec::new();
+        m.find_iter(data, &idx, |start, end| hits.push((start, end)));
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0], (2, 6));
     }
@@ -460,7 +472,8 @@ mod tests {
         let m = MoonshotMatcher::new("needle[0-9]+", false).unwrap();
         let data = b"haystack only\nlines\n";
         let idx = LineIndex::build(data);
-        let hits = m.find_iter(data, &idx);
+        let mut hits = Vec::new();
+        m.find_iter(data, &idx, |start, end| hits.push((start, end)));
         assert!(hits.is_empty());
     }
 
@@ -471,7 +484,8 @@ mod tests {
         let m = MoonshotMatcher::new("cat|dog", false).unwrap();
         let data = b"cat\ndog\nbird\n";
         let idx = LineIndex::build(data);
-        let hits = m.find_iter(data, &idx);
+        let mut hits = Vec::new();
+        m.find_iter(data, &idx, |start, end| hits.push((start, end)));
         assert_eq!(hits.len(), 2);
     }
 
