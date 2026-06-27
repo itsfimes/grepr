@@ -424,3 +424,68 @@ fn multiple_files_non_count_mode_lists_each_path() {
         "{bn} path missing: {plain:?}"
     );
 }
+
+/// Verify the bounded channel (capacity 1024) does not deadlock under
+/// load.  Generates enough matches to fill the channel many times
+/// over.  If the drain pattern were broken, the test would hang and
+/// the timeout would fire.
+#[test]
+fn test_bounded_channel_does_not_deadlock() {
+    use std::process::Command;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let dir = TempDir::new();
+    // Create 1500 files, each with 3 lines containing "function".
+    // This produces 1500 * 3 = 4500 matches — about 4.4x the
+    // channel capacity (1024).  The channel must fill, drain, and
+    // refill many times without deadlock.
+    let file_count: usize = 1500;
+    let matches_per_file: usize = 3;
+    for i in 0..file_count {
+        let name = format!("f{i:05}.txt");
+        let content = "function a\nfunction b\nfunction c\nother text\n";
+        dir.write(&name, content.as_bytes());
+    }
+
+    let binary = grepr_binary();
+    let dir_str = dir.path.to_str().unwrap().to_string();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let output = Command::new(&binary)
+            .args(["-c", "function", &dir_str])
+            .output()
+            .expect("run grepr");
+        let _ = tx.send(output);
+    });
+
+    // Wait up to 120 seconds.
+    let output = rx
+        .recv_timeout(Duration::from_secs(120))
+        .expect("grepr deadlocked or exceeded 120s timeout — bounded channel has a drain pattern bug");
+    assert!(
+        output.status.success(),
+        "grepr failed: {:?}\nstderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut total: usize = 0;
+    for line in stdout.lines() {
+        if let Some((_, count_str)) = line.rsplit_once(':') {
+            if let Ok(n) = count_str.trim().parse::<usize>() {
+                total += n;
+            }
+        }
+    }
+    let expected = file_count * matches_per_file;
+    assert!(
+        total > 1024,
+        "expected > 1024 matches (channel capacity), got {total}"
+    );
+    assert_eq!(
+        total, expected,
+        "expected {expected} matches ({file_count} files x {matches_per_file} matches/file), got {total}"
+    );
+}
