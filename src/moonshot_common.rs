@@ -169,6 +169,7 @@ impl LineIndex {
 // ---------------------------------------------------------------------------
 
 use memchr::memmem;
+use std::borrow::Cow;
 
 /// Static frequency table approximating how common each byte is in
 /// English source code.  Lower = rarer.
@@ -427,12 +428,16 @@ impl RareByteFilter {
 
 /// Create a human-readable excerpt around a match span with a configurable
 /// radius (in bytes).  Returns `(prefix, matched, suffix, clipped_left, clipped_right)`.
+///
+/// Each returned `Cow<str>` borrows from `line` when the slice is
+/// valid UTF-8 (no allocation) and owns a `String` with U+FFFD
+/// replacements only for invalid-UTF-8 slices.
 pub fn make_excerpt(
     line: &[u8],
     match_start: usize,
     match_end: usize,
     radius: usize,
-) -> (String, String, String, bool, bool) {
+) -> (Cow<'_, str>, Cow<'_, str>, Cow<'_, str>, bool, bool) {
     let safe_start = match_start.min(line.len());
     let safe_end = match_end.min(line.len()).max(safe_start);
     let view_start = safe_start.saturating_sub(radius);
@@ -441,9 +446,9 @@ pub fn make_excerpt(
     let clipped_left = view_start > 0;
     let clipped_right = view_end < line.len();
 
-    let prefix = String::from_utf8_lossy(&line[view_start..safe_start]).into_owned();
-    let matched = String::from_utf8_lossy(&line[safe_start..safe_end]).into_owned();
-    let suffix = String::from_utf8_lossy(&line[safe_end..view_end]).into_owned();
+    let prefix = String::from_utf8_lossy(&line[view_start..safe_start]);
+    let matched = String::from_utf8_lossy(&line[safe_start..safe_end]);
+    let suffix = String::from_utf8_lossy(&line[safe_end..view_end]);
     (prefix, matched, suffix, clipped_left, clipped_right)
 }
 
